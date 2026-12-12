@@ -27,6 +27,60 @@ calculating synergy as normal.
 
             The data Xynergy imputes
 
+*******************************
+ Choosing an imputation method
+*******************************
+
+Choose **Final imputation** in the Streamlit sidebar or set
+`final_imputation` in the :doc:`xynergy` Python function.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 32 22 46
+
+   * - Streamlit option
+     - Python value
+     - How missing responses are estimated
+   * - RBF only
+     - ``"rbf"``
+     - A radial basis function surface fitted to the measured responses.
+   * - RBF + XGBoost
+     - ``"rbf_xgboost"``
+     - An equal-weight average of the RBF surface and XGBoost fitted to
+       the measured wells in each matrix.
+   * - NMF + XGBoost
+     - ``"nmf_xgboost"``
+     - Initial imputation, followed by non-negative matrix factorization
+       and XGBoost.
+   * - RBF + fine-tuned TabICLv2
+     - ``"rbf_tabicl"``
+     - An equal-weight average of the RBF surface and the fine-tuned
+       TabICLv2 prediction conditioned on measured wells in each matrix.
+
+All four methods preserve the measured responses and compute the chosen
+synergy scores on the completed matrix. The `xgboost` option lets Python
+callers select a factorization method. The `surface` option uses the
+selected initial imputation directly.
+
+.. code:: python
+
+   from xynergy import xynergy
+   from xynergy.example import get_example_xynergy_kwargs, load_example_data
+
+   result = xynergy(
+       load_example_data(),
+       **get_example_xynergy_kwargs(),
+       final_imputation="rbf_xgboost",
+       synergy_method=["bliss"],
+   )
+
+For `rbf_tabicl`, install `xynergy[tabicl]` and pass the local checkpoint
+path as `tabicl_checkpoint`. When running Streamlit locally, set
+`XYNERGY_TABICL_CHECKPOINT` to the checkpoint path. On Streamlit Community
+Cloud, set `XYNERGY_TABICL_CHECKPOINT_URL` in the app's Secrets to an
+HTTPS URL for the fixed-mask checkpoint. The server verifies the
+checkpoint before inference.
+
 ***********************
  Example data overview
 ***********************
