@@ -92,7 +92,7 @@ https://github.com/kazilab/xynergy/releases/download/v0.0.9/tabicl-xynergy.ckpt
 ```
 
 The server verifies the downloaded file against
-SHA-256 `9d8d6f06fc598632e6bcec5b4edf214b9bc90e72b2d24a2fe1b928ec6ebb211a`
+SHA-256 `e812e97d6eea9a968ce6d6c281d2a6da72477a014c98d1e589ba0209326358ee`
 and reuses it across sessions. A host can override the URL with
 `XYNERGY_TABICL_CHECKPOINT_URL` in the app's Secrets or use a mounted
 checkpoint by setting `XYNERGY_TABICL_CHECKPOINT` instead. Add an override in

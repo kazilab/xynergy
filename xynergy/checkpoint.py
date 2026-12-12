@@ -6,7 +6,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 
-FIXED_TABICL_SHA256 = "9d8d6f06fc598632e6bcec5b4edf214b9bc90e72b2d24a2fe1b928ec6ebb211a"
+FIXED_TABICL_SHA256 = "e812e97d6eea9a968ce6d6c281d2a6da72477a014c98d1e589ba0209326358ee"
 FIXED_TABICL_SIZE = 114_298_032
 
 
