@@ -133,7 +133,7 @@ def _rbf_surface_complete(
         obs_resids = []
         for k in range(n_rows):
             v = resp_list[k]
-            if v is not None and not (isinstance(v, float) and np.isnan(v)):
+            if v is not None and np.isfinite(v):
                 log_da = np.log10(da_list[k] + 1e-10)
                 log_db = np.log10(db_list[k] + 1e-10)
                 obs_coords.append([log_da, log_db])
@@ -143,9 +143,12 @@ def _rbf_surface_complete(
         obs_resids = np.array(obs_resids)
 
         if len(obs_coords) >= 3:
+            # A single measured row or column cannot support a 2D linear tail.
+            centered = obs_coords - obs_coords.mean(axis=0)
+            kernel = rbf_kernel if la.matrix_rank(centered) == 2 else "linear"
             rbf = RBFInterpolator(
                 obs_coords, obs_resids,
-                kernel=rbf_kernel, smoothing=rbf_smoothing,
+                kernel=kernel, smoothing=rbf_smoothing,
             )
             # Predict for all rows
             all_coords = np.array([

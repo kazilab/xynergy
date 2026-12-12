@@ -1,3 +1,6 @@
+from pathlib import Path
+
+from .blend import _blend_rbf
 from .synergy import add_synergy
 from .tidy import tidy
 from .impute import pre_impute, post_impute
@@ -22,6 +25,10 @@ def xynergy(
     use_single_drug_response_data: bool = True,
     post_impute_tuning: str = "Predefined",
     log: str = "all",
+    *,
+    final_imputation: str = "xgboost",
+    tabicl_checkpoint: str | Path | None = None,
+    tabicl_device: str | None = None,
 ) -> pl.DataFrame:
     """Impute missing values and calculate synergy from a (or several) dose-response matrices.
 
@@ -114,6 +121,23 @@ def xynergy(
         - If "warn", will emit only warnings.
         - If "none", will not emit anything (except errors)
 
+    final_imputation: string, default "xgboost"
+        Use "nmf_xgboost" for NMF followed by XGBoost, "xgboost" to choose
+        the factorization method, or "surface" for the selected initial
+        imputation alone. Use "rbf" for RBF alone,
+        "rbf_xgboost" for a 50/50 blend with independently fitted XGBoost, or
+        "rbf_tabicl" for a 50/50 blend with fine-tuned TabICLv2. The three
+        RBF modes use the response-target RBF surface. Blend regressors are
+        conditioned on measured wells from the same experiment, and bounds
+        are applied to estimated values. All modes preserve measured wells.
+
+    tabicl_checkpoint: str or pathlib.Path, optional
+        Local fine-tuned TabICLv2 regression checkpoint used by "rbf_tabicl".
+
+    tabicl_device: str, optional
+        Device used for local TabICLv2 inference. The default lets TabICL
+        select the device.
+
     Returns
     -------
     polars.DataFrame
@@ -123,8 +147,8 @@ def xynergy(
         - `resp_imputed` column (plus `[dose_cols]_resp` if
           `use_single_drug_response_data = True`). Contains response imputed by
           `pre_impute_method`
-        - `response_[factorization_method]`. Contain the supplied response
-          values approximated by indicated method
+        - `resp_imputed_[factorization_method]` for the two factorization
+          workflows. Contains each factorized estimate.
         - `[synergy_method]_syn`. Contain the synergy score, where positive
           numbers indicate synergy and negative numbers indicate antagonism
 
@@ -134,15 +158,20 @@ def xynergy(
 
     Notes
     -----
-    This function is essentially several functions in a trenchcoat: This
-    function runs `tidy`, `pre_impute`, `matrix_factorize`, `post_impute`, and
-    `add_synergy` in sequence. These functions can be called individually if you
-    want a bit more control or to do something between each step
+    This function runs `tidy`, `pre_impute`, and `add_synergy`. The XGBoost
+    factorization workflows also run `matrix_factorize` and `post_impute`
+    before scoring.
 
     For additional information, see the documentation of the individual
     functions.
 
     """
+    rbf_modes = {"rbf", "rbf_xgboost", "rbf_tabicl"}
+    factorization_modes = {"xgboost", "nmf_xgboost"}
+    supported_modes = rbf_modes | factorization_modes | {"surface"}
+    if final_imputation not in supported_modes:
+        raise ValueError(f"final_imputation must be one of {', '.join(sorted(supported_modes))}")
+
     experiment_cols = make_list_if_str_or_none(experiment_cols)
 
     tidied = tidy(
@@ -161,25 +190,53 @@ def xynergy(
         "experiment_id"
     ]
 
+    fixed_rbf = final_imputation in rbf_modes
+    if fixed_rbf:
+        # Use the same missing-value convention for the surface and its blend.
+        response = pl.col("response").cast(pl.Float64)
+        tidied = tidied.with_columns(pl.when(response.is_finite()).then(response).alias("response"))
+
     pre_imputed = pre_impute(
         df=tidied,
         experiment_cols=experiment_cols,
-        method=pre_impute_method,
-        target=pre_impute_target,
-        reference_for_target=pre_impute_reference_for_target,
+        method="RBFSurface" if fixed_rbf else pre_impute_method,
+        target="response" if fixed_rbf else pre_impute_target,
+        reference_for_target="bliss" if fixed_rbf else pre_impute_reference_for_target,
         clip_response_bounds=pre_impute_clip_response_bounds,
         use_single_drug_response_data=use_single_drug_response_data,
         log=log,
     )
 
-    factored = matrix_factorize(
-        df=pre_imputed,
-        experiment_cols=experiment_cols,
-        method=factorization_method,
-        log=log,
-    )
-
-    imputed = post_impute(df=factored, experiment_cols=experiment_cols, post_impute_tuning=post_impute_tuning, log=log)
+    if final_imputation in factorization_modes:
+        factored = matrix_factorize(
+            df=pre_imputed,
+            experiment_cols=experiment_cols,
+            method="NMF" if final_imputation == "nmf_xgboost" else factorization_method,
+            log=log,
+        )
+        imputed = post_impute(
+            df=factored,
+            experiment_cols=experiment_cols,
+            post_impute_tuning=post_impute_tuning,
+            log=log,
+        )
+    elif final_imputation in {"rbf_xgboost", "rbf_tabicl"}:
+        imputed = _blend_rbf(
+            pre_imputed,
+            experiment_cols,
+            method=final_imputation,
+            use_single_drug_response_data=use_single_drug_response_data,
+            bounds=pre_impute_clip_response_bounds,
+            tabicl_checkpoint=tabicl_checkpoint,
+            tabicl_device=tabicl_device,
+        )
+    else:
+        imputed = pre_imputed.with_columns(
+            pl.coalesce(
+                pl.col("response").cast(pl.Float64).fill_nan(None),
+                pl.col("resp_imputed"),
+            ).alias("response")
+        )
 
     with_synergy = add_synergy(
         imputed, experiment_cols=experiment_cols, method=synergy_method, log=log
