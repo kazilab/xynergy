@@ -24,12 +24,13 @@ from xynergy._meta import (
     DEVELOPED_BY,
     __version__,
 )
-from xynergy.checkpoint import (
-    DEFAULT_TABICL_CHECKPOINT_URL,
-    download_fixed_tabicl_checkpoint,
-)
+from xynergy.checkpoint import download_fixed_tabicl_checkpoint
 
 matplotlib.use("Agg")
+
+DEFAULT_TABICL_CHECKPOINT_URL = (
+    "https://github.com/kazilab/xynergy/releases/download/v0.0.9/tabicl-xynergy.ckpt"
+)
 
 
 def _module_is_importable(module_name: str) -> bool:

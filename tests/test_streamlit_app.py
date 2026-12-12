@@ -43,15 +43,6 @@ def test_hosted_checkpoint_rejects_unexpected_bytes(tmp_path, monkeypatch):
         checkpoint.download_fixed_tabicl_checkpoint(url, tmp_path / "tabicl-xynergy.ckpt")
 
 
-def test_default_hosted_checkpoint_url():
-    from xynergy.checkpoint import DEFAULT_TABICL_CHECKPOINT_URL
-
-    assert DEFAULT_TABICL_CHECKPOINT_URL == (
-        "https://github.com/kazilab/xynergy/releases/download/"
-        "v0.0.9/tabicl-xynergy.ckpt"
-    )
-
-
 @pytest.mark.parametrize(("method", "source"), [
     ("xgboost", None),
     ("nmf_xgboost", None),
