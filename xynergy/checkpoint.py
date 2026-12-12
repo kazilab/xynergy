@@ -8,6 +8,9 @@ from urllib.request import urlopen
 
 FIXED_TABICL_SHA256 = "9d8d6f06fc598632e6bcec5b4edf214b9bc90e72b2d24a2fe1b928ec6ebb211a"
 FIXED_TABICL_SIZE = 114_298_032
+DEFAULT_TABICL_CHECKPOINT_URL = (
+    "https://github.com/kazilab/xynergy/releases/download/v0.0.9/tabicl-xynergy.ckpt"
+)
 
 
 def download_fixed_tabicl_checkpoint(url: str, checkpoint: Path) -> None:

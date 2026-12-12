@@ -84,12 +84,18 @@ default branch of `kazilab/xynergy` is `master`. Use `streamlit_app.py`
 as the entry point with Python 3.13. The app's `requirements.txt`
 includes TabICL and CPU builds of PyTorch and XGBoost for Linux x86-64.
 
-To enable the fine-tuned option, store the fixed-mask checkpoint in an
-artifact store and set `XYNERGY_TABICL_CHECKPOINT_URL` in the app's Secrets
-to an HTTPS download URL. The server verifies the downloaded file against
+To enable the fine-tuned option, Streamlit uses the released fixed-mask
+checkpoint by default:
+
+```text
+https://github.com/kazilab/xynergy/releases/download/v0.0.9/tabicl-xynergy.ckpt
+```
+
+The server verifies the downloaded file against
 SHA-256 `9d8d6f06fc598632e6bcec5b4edf214b9bc90e72b2d24a2fe1b928ec6ebb211a`
-and reuses it across sessions. A host with a mounted checkpoint can set
-`XYNERGY_TABICL_CHECKPOINT` instead. Add the URL in
+and reuses it across sessions. A host can override the URL with
+`XYNERGY_TABICL_CHECKPOINT_URL` in the app's Secrets or use a mounted
+checkpoint by setting `XYNERGY_TABICL_CHECKPOINT` instead. Add an override in
 [Streamlit Secrets](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/secrets-management)
 using this TOML setting.
 

@@ -24,7 +24,10 @@ from xynergy._meta import (
     DEVELOPED_BY,
     __version__,
 )
-from xynergy.checkpoint import download_fixed_tabicl_checkpoint
+from xynergy.checkpoint import (
+    DEFAULT_TABICL_CHECKPOINT_URL,
+    download_fixed_tabicl_checkpoint,
+)
 
 matplotlib.use("Agg")
 
@@ -120,25 +123,29 @@ tabicl_url = None
 tabicl_available = True
 if final_imputation == "rbf_tabicl":
     workspace_checkpoint = (
-        Path(__file__).resolve().parents[1]
+        Path(__file__).resolve().parent
         / "experiments" / "tabicl-mask-study" / "fixed" / "tabicl-xynergy.ckpt"
     )
     if configured_path := _deployment_setting("XYNERGY_TABICL_CHECKPOINT"):
-        tabicl_checkpoint = Path(configured_path).expanduser()
+        configured_checkpoint = Path(configured_path).expanduser()
+        if configured_checkpoint.is_file():
+            tabicl_checkpoint = configured_checkpoint
+        else:
+            tabicl_url = (
+                _deployment_setting("XYNERGY_TABICL_CHECKPOINT_URL")
+                or DEFAULT_TABICL_CHECKPOINT_URL
+            )
+    elif workspace_checkpoint.is_file():
+        tabicl_checkpoint = workspace_checkpoint
     else:
-        tabicl_url = _deployment_setting("XYNERGY_TABICL_CHECKPOINT_URL")
-        if not tabicl_url:
-            tabicl_checkpoint = workspace_checkpoint
+        tabicl_url = (
+            _deployment_setting("XYNERGY_TABICL_CHECKPOINT_URL")
+            or DEFAULT_TABICL_CHECKPOINT_URL
+        )
 
     if find_spec("tabicl") is None:
         tabicl_available = False
         st.sidebar.warning("TabICLv2 dependencies are missing. Install xynergy[tabicl] on the server.")
-    elif tabicl_checkpoint is not None and not tabicl_checkpoint.is_file():
-        tabicl_available = False
-        st.sidebar.warning(
-            "The fine-tuned TabICLv2 checkpoint is unavailable. Configure "
-            "XYNERGY_TABICL_CHECKPOINT or XYNERGY_TABICL_CHECKPOINT_URL on the server."
-        )
 
 if fixed_rbf:
     pre_impute_method, pre_impute_target, pre_impute_reference = "RBFSurface", "response", "bliss"
