@@ -3,6 +3,7 @@ import sys
 from pathlib import Path
 
 import polars as pl
+from polars.testing import assert_series_equal
 
 from xynergy.example import get_example_xynergy_kwargs, load_example_data
 
@@ -96,3 +97,41 @@ class TestBundledExampleData:
             check=False,
         )
         assert result.returncode == 0, result.stderr
+
+    def test_surface_imputation_preserves_measured_responses(self):
+        from xynergy.xynergy import xynergy
+
+        on_diagonal = pl.col("dose_a") == pl.col("dose_b")
+        data = load_example_data().with_columns(
+            pl.when(on_diagonal & (pl.col("dose_a") == 0.5))
+            .then(None)
+            .when(on_diagonal & (pl.col("dose_a") == 5.0))
+            .then(float("nan"))
+            .when(on_diagonal & (pl.col("dose_a") == 50.0))
+            .then(-2.0)
+            .otherwise(pl.col("response"))
+            .alias("response")
+        )
+        result = xynergy(
+            data,
+            **get_example_xynergy_kwargs(),
+            final_imputation="surface",
+            synergy_method="bliss",
+            log="none",
+        )
+        measured = data.filter(pl.col("response").is_finite())
+        actual = result.join(
+            measured.select("dose_a", "dose_b"), on=["dose_a", "dose_b"], how="semi"
+        )
+        hidden = result.join(
+            measured.select("dose_a", "dose_b"), on=["dose_a", "dose_b"], how="anti"
+        )
+        assert_series_equal(
+            actual.sort("dose_a", "dose_b")["response"],
+            measured.sort("dose_a", "dose_b")["response"],
+        )
+        assert hidden.height == 22
+        assert hidden["response"].is_finite().all()
+        assert_series_equal(hidden["response"], hidden["resp_imputed"], check_names=False)
+        assert "resp_imputed_NMF" not in result.columns
+        assert result["bliss_syn"].is_finite().all()
