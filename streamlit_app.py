@@ -4,6 +4,7 @@ import io
 import os
 import sys
 import tempfile
+from importlib.util import find_spec
 from pathlib import Path
 
 # Matplotlib needs a writable config directory in this environment.
@@ -23,6 +24,7 @@ from xynergy._meta import (
     DEVELOPED_BY,
     __version__,
 )
+from xynergy.checkpoint import download_fixed_tabicl_checkpoint
 
 matplotlib.use("Agg")
 
@@ -36,11 +38,34 @@ def _module_is_importable(module_name: str) -> bool:
 
 
 def _factorization_result_columns(columns: list[str]) -> list[str]:
-    return [column for column in columns if column.startswith("resp_imputed_")]
+    factor_columns = {f"resp_imputed_{method}" for method in ("NMF", "SVD", "RPCA", "PMF", "LNMF")}
+    return [column for column in columns if column in factor_columns]
 
 
 def _running_in_raw_mode() -> bool:
     return not st_runtime.exists() and Path(sys.argv[0]).name == Path(__file__).name
+
+
+def _deployment_setting(key: str) -> str | None:
+    if value := os.environ.get(key):
+        return value
+    try:
+        return st.secrets.get(key)
+    except FileNotFoundError:
+        return None
+
+
+@st.cache_resource(show_spinner=False)
+def _hosted_tabicl_checkpoint(url: str) -> tuple[tempfile.TemporaryDirectory, Path]:
+    # Keep one verified download for all sessions in this server process.
+    directory = tempfile.TemporaryDirectory(prefix="xynergy-tabicl-")
+    checkpoint = Path(directory.name) / "tabicl-xynergy.ckpt"
+    try:
+        download_fixed_tabicl_checkpoint(url, checkpoint)
+    except ValueError:
+        directory.cleanup()
+        raise
+    return directory, checkpoint
 
 
 HAS_CVXPY = _module_is_importable("cvxpy")
@@ -76,26 +101,64 @@ complete_response_is_0 = st.sidebar.toggle(
     ),
 )
 
-pre_impute_method = st.sidebar.selectbox(
-    "Pre-imputation method",
-    ["RBFSurface", "GaussianProcessSurface", "MatrixCompletion",
-     "XGBR", "RandomForest", "LassoCV"],
-    index=0,
+imputation_options = {
+    "nmf_xgboost": "NMF + XGBoost",
+    "rbf": "RBF only",
+    "rbf_xgboost": "RBF + XGBoost",
+    "rbf_tabicl": "RBF + fine-tuned TabICLv2",
+    "xgboost": "Custom factorization + XGBoost",
+    "surface": "Initial imputation only",
+}
+final_imputation = st.sidebar.selectbox(
+    "Final imputation", list(imputation_options), format_func=imputation_options.__getitem__
 )
+use_xgboost = final_imputation in {"xgboost", "nmf_xgboost"}
+fixed_rbf = final_imputation in {"rbf", "rbf_xgboost", "rbf_tabicl"}
 
-pre_impute_target = st.sidebar.selectbox(
-    "Pre-imputation target",
-    ["response", "combo_effect", "ensemble"],
-    index=0,
+tabicl_checkpoint = None
+tabicl_url = None
+tabicl_available = True
+if final_imputation == "rbf_tabicl":
+    workspace_checkpoint = (
+        Path(__file__).resolve().parents[1]
+        / "experiments" / "tabicl-mask-study" / "fixed" / "tabicl-xynergy.ckpt"
+    )
+    if configured_path := _deployment_setting("XYNERGY_TABICL_CHECKPOINT"):
+        tabicl_checkpoint = Path(configured_path).expanduser()
+    else:
+        tabicl_url = _deployment_setting("XYNERGY_TABICL_CHECKPOINT_URL")
+        if not tabicl_url:
+            tabicl_checkpoint = workspace_checkpoint
+
+    if find_spec("tabicl") is None:
+        tabicl_available = False
+        st.sidebar.warning("TabICLv2 dependencies are missing. Install xynergy[tabicl] on the server.")
+    elif tabicl_checkpoint is not None and not tabicl_checkpoint.is_file():
+        tabicl_available = False
+        st.sidebar.warning(
+            "The fine-tuned TabICLv2 checkpoint is unavailable. Configure "
+            "XYNERGY_TABICL_CHECKPOINT or XYNERGY_TABICL_CHECKPOINT_URL on the server."
+        )
+
+if fixed_rbf:
+    pre_impute_method, pre_impute_target, pre_impute_reference = "RBFSurface", "response", "bliss"
+else:
+    pre_impute_method = st.sidebar.selectbox(
+        "Pre-imputation method",
+        ["RBFSurface", "GaussianProcessSurface", "MatrixCompletion", "XGBR", "RandomForest", "LassoCV"],
+    )
+    pre_impute_target = st.sidebar.selectbox(
+        "Pre-imputation target", ["response", "combo_effect", "ensemble"],
+    )
+    pre_impute_reference = st.sidebar.selectbox(
+        "Pre-imputation reference (for combo_effect/ensemble)", ["bliss", "hsa"],
+    )
+
+clip_response = st.sidebar.toggle(
+    "Clip predictions to 0–100" if fixed_rbf else "Clip initial predictions to 0–100",
+    value=True,
+    help="Turn off for assays where negative inhibition is a valid response.",
 )
-
-pre_impute_reference = st.sidebar.selectbox(
-    "Pre-imputation reference (for combo_effect/ensemble)",
-    ["bliss", "hsa"],
-    index=0,
-)
-
-clip_response = st.sidebar.toggle("Clip response to 0–100", value=True)
 clip_bounds = (0.0, 100.0) if clip_response else None
 
 factorization_options = ["NMF", "SVD", "PMF"]
@@ -106,9 +169,10 @@ factorization_method = st.sidebar.selectbox(
     "Factorization method",
     factorization_options,
     index=0,
+    disabled=final_imputation != "xgboost",
 )
 
-if not HAS_CVXPY:
+if final_imputation == "xgboost" and not HAS_CVXPY:
     st.sidebar.info("`cvxpy` is unavailable, so `RPCA` is excluded.")
 
 synergy_methods = st.sidebar.multiselect(
@@ -125,6 +189,7 @@ post_impute_tuning = st.sidebar.selectbox(
     "Post-imputation XGBoost tuning",
     ["Predefined", "RandomizedSearchCV", "GridSearchCV"],
     index=0,
+    disabled=not use_xgboost,
     help=(
         "Controls the final XGBoost model used after factorization. "
         "Predefined: fixed params (fast). "
@@ -213,28 +278,40 @@ st.header("2. Run analysis")
 if df is not None and dose_cols and response_col:
     if not synergy_methods:
         st.warning("Select at least one synergy method.")
-    elif st.button("Run xynergy", type="primary", use_container_width=True):
+    elif st.button(
+        "Run xynergy", type="primary", use_container_width=True,
+        disabled=not tabicl_available,
+    ):
         from xynergy.xynergy import xynergy
 
         with st.spinner("Running xynergy pipeline…"):
-            result = xynergy(
-                df=df,
-                dose_cols=dose_cols,
-                response_col=response_col,
-                experiment_cols=experiment_cols,
-                response_is_percent=response_is_percent,
-                complete_response_is_0=complete_response_is_0,
-                pre_impute_method=pre_impute_method,
-                pre_impute_target=pre_impute_target,
-                pre_impute_reference_for_target=pre_impute_reference,
-                pre_impute_clip_response_bounds=clip_bounds,
-                factorization_method=factorization_method,
-                synergy_method=synergy_methods,
-                use_single_drug_response_data=use_single_drug,
-                post_impute_tuning=post_impute_tuning,
-                log=log_level,
-            )
+            try:
+                if tabicl_url:
+                    _, tabicl_checkpoint = _hosted_tabicl_checkpoint(tabicl_url)
+                result = xynergy(
+                    df=df,
+                    dose_cols=dose_cols,
+                    response_col=response_col,
+                    experiment_cols=experiment_cols,
+                    response_is_percent=response_is_percent,
+                    complete_response_is_0=complete_response_is_0,
+                    pre_impute_method=pre_impute_method,
+                    pre_impute_target=pre_impute_target,
+                    pre_impute_reference_for_target=pre_impute_reference,
+                    pre_impute_clip_response_bounds=clip_bounds,
+                    factorization_method=factorization_method,
+                    synergy_method=synergy_methods,
+                    use_single_drug_response_data=use_single_drug,
+                    post_impute_tuning=post_impute_tuning,
+                    log=log_level,
+                    final_imputation=final_imputation,
+                    tabicl_checkpoint=tabicl_checkpoint,
+                )
+            except (ImportError, ValueError) as error:
+                st.error(str(error))
+                st.stop()
         st.session_state["result"] = result
+        st.session_state["result_imputation"] = imputation_options[final_imputation]
 
 # ---------------------------------------------------------------------------
 # Results
@@ -243,6 +320,8 @@ if "result" in st.session_state:
     result: pl.DataFrame = st.session_state["result"]
 
     st.header("3. Results")
+    if result_imputation := st.session_state.get("result_imputation"):
+        st.caption(f"Imputation method — {result_imputation}")
     st.dataframe(result.head(200).to_pandas(), width="stretch")
 
     # --- Download button ---

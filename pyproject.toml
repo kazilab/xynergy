@@ -44,6 +44,9 @@ dependencies = [
     "scipy>=1.14.0",
 ]
 
+[project.optional-dependencies]
+tabicl = ["tabicl==2.2.1"]
+
 [dependency-groups]
 dev = [
     "coverage>=7.7.1",
@@ -75,6 +78,8 @@ include = [
     "/README.md",
     "/LICENSE",
     "/pyproject.toml",
+    "/streamlit_app.py",
+    "/requirements.txt",
 ]
 
 [tool.hatch.build.targets.wheel]
